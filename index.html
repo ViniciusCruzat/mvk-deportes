@@ -101,7 +101,8 @@
   <span id="actualizado">Cargando…</span> ·
   Datos: <a href="https://www.espn.com" target="_blank" rel="noopener">ESPN</a>,
   <a href="https://www.coingecko.com" target="_blank" rel="noopener">CoinGecko</a>,
-  <a href="https://boxerbook.com" target="_blank" rel="noopener">Boxerbook</a> (box, licencia ODbL).
+  <a href="https://boxerbook.com" target="_blank" rel="noopener">Boxerbook</a> (box, licencia ODbL),
+  <a href="https://mindicador.cl" target="_blank" rel="noopener">mindicador.cl</a> (indicadores, del Banco Central).
 </footer>
 
 <div id="ajustes">
@@ -110,6 +111,8 @@
     <div id="secciones"></div>
     <h3>Ligas de fútbol</h3>
     <div class="ligas" id="ligas"></div>
+    <h3>Indicadores de Chile</h3>
+    <div class="ligas" id="indicadores"></div>
     <h3>Criptomonedas</h3>
     <label style="display:block">Monedas (identificadores de CoinGecko, separados por coma)
       <input type="text" id="monedas"></label>
@@ -136,6 +139,7 @@
 const ZONA = "America/Santiago";
 const SECCIONES = [
   ["cripto", "Bitcoin y Ethereum (cripto)"],
+  ["indicadores", "UF, dólar y otros (Chile)"],
   ["box", "Box"],
   ["ufc", "UFC"],
   ["nba", "NBA"],
@@ -150,8 +154,9 @@ const LIGAS = [
   ["conmebol.libertadores", "Libertadores"], ["conmebol.sudamericana", "Sudamericana"],
   ["fifa.world", "Mundial"], ["fifa.worldq.conmebol", "Eliminatorias"],
 ];
+const INDICADORES = [["uf", "UF"], ["dolar", "Dólar observado"], ["euro", "Euro"], ["utm", "UTM"], ["ipc", "IPC (mensual)"]];
 const PREDETERMINADO = {
-  cripto: true, box: true, ufc: true, nba: true, futbol: true,
+  cripto: true, indicadores: true, indicadoresLista: ["uf", "dolar"], box: true, ufc: true, nba: true, futbol: true,
   ligas: ["uefa.champions", "eng.1", "esp.1", "ita.1", "ger.1", "fra.1", "chi.1", "arg.1", "bra.1", "conmebol.libertadores"],
   monedas: "bitcoin,ethereum", divisa: "usd", boxSoloTitulos: true, segundos: 12,
 };
@@ -225,11 +230,12 @@ const resumenCorto = {}; // texto breve por sección (para el título y la panta
 
 async function seccionCripto() {
   const ids = cfg.monedas.split(",").map(s => s.trim().toLowerCase()).filter(Boolean).join(",");
-  const d = await json(`https://api.coingecko.com/api/v3/simple/price?ids=${encodeURIComponent(ids)}&vs_currencies=${cfg.divisa}&include_24hr_change=true`);
+  // CoinGecko gratis permite pocas consultas por minuto y por IP (responde 429): se guarda 3 min en el equipo
+  const d = await jsonGuardado(`https://api.coingecko.com/api/v3/simple/price?ids=${encodeURIComponent(ids)}&vs_currencies=${cfg.divisa}&include_24hr_change=true`, 3);
   const nf = new Intl.NumberFormat("es-CL", { maximumFractionDigits: cfg.divisa === "clp" ? 0 : 2 });
   const nombres = { bitcoin: "BTC", ethereum: "ETH" };
   const graficos = await Promise.all(ids.split(",").map(id =>
-    jsonGuardado(`https://api.coingecko.com/api/v3/coins/${encodeURIComponent(id)}/market_chart?vs_currency=${cfg.divisa}&days=1`, 10)
+    jsonGuardado(`https://api.coingecko.com/api/v3/coins/${encodeURIComponent(id)}/market_chart?vs_currency=${cfg.divisa}&days=1`, 30)
       .then(g => g.prices.map(p => p[1])).catch(() => null)));
   let html = "", corto = [];
   for (const [n, id] of ids.split(",").entries()) {
@@ -243,6 +249,30 @@ async function seccionCripto() {
   }
   resumenCorto.cripto = corto.join(" · ");
   return tarjeta("₿ Cripto", "cambio 24 h", html);
+}
+
+async function seccionIndicadores() {
+  const d = await jsonGuardado("https://mindicador.cl/api", 30);
+  const nombres = Object.fromEntries(INDICADORES);
+  const fmtF = new Intl.DateTimeFormat("es-CL", { timeZone: "UTC", day: "numeric", month: "short" });
+  let html = "", corto = [];
+  for (const k of cfg.indicadoresLista) {
+    const m = d[k]; if (!m) continue;
+    const pct = m.unidad_medida === "Porcentaje";
+    const valor = pct ? m.valor.toLocaleString("es-CL") + "%" : "$" + m.valor.toLocaleString("es-CL", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    let cambio = "";
+    if (k === "dolar" || k === "euro") {
+      try {
+        const serie = (await jsonGuardado("https://mindicador.cl/api/" + k, 60)).serie;
+        if (serie?.length > 1) { const c = (serie[0].valor - serie[1].valor) / serie[1].valor * 100;
+          cambio = `<span class="${c >= 0 ? "sube" : "baja"}">${c >= 0 ? "▲" : "▼"} ${Math.abs(c).toLocaleString("es-CL", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%</span>`; }
+      } catch {}
+    }
+    html += `<div class="cripto"><span>${esc(nombres[k] || m.nombre)}<br><span class="tenue">${esc(fmtF.format(new Date(m.fecha)))}</span></span><b>${esc(valor)}</b>${cambio || "<span></span>"}</div>`;
+    corto.push(`${k === "dolar" ? "US$" : (nombres[k] || k)} ${valor.replace(/,\d+$/, "")}`);
+  }
+  resumenCorto.indicadores = corto.join(" · ");
+  return tarjeta("🇨🇱 Indicadores", "mindicador.cl", html || `<p class="tenue">Ningún indicador elegido.</p>`);
 }
 
 function grafico(v, sube) {
@@ -348,7 +378,7 @@ function tarjeta(titulo, sub, cuerpo) {
 }
 
 // ---------- Ciclo de actualización ----------
-const FUNCIONES = { cripto: seccionCripto, box: seccionBox, ufc: seccionUFC, nba: seccionNBA, futbol: seccionFutbol };
+const FUNCIONES = { cripto: seccionCripto, indicadores: seccionIndicadores, box: seccionBox, ufc: seccionUFC, nba: seccionNBA, futbol: seccionFutbol };
 let temporizador = null;
 async function actualizar() {
   clearTimeout(temporizador);
@@ -395,6 +425,8 @@ function pintarAjustes() {
     `<label><input type="checkbox" data-sec="${k}" ${cfg[k] ? "checked" : ""}> ${esc(n)}</label>`).join("");
   document.getElementById("ligas").innerHTML = LIGAS.map(([k, n]) =>
     `<label><input type="checkbox" data-liga="${k}" ${cfg.ligas.includes(k) ? "checked" : ""}> ${esc(n)}</label>`).join("");
+  document.getElementById("indicadores").innerHTML = INDICADORES.map(([k, n]) =>
+    `<label><input type="checkbox" data-ind="${k}" ${cfg.indicadoresLista.includes(k) ? "checked" : ""}> ${esc(n)}</label>`).join("");
   document.getElementById("monedas").value = cfg.monedas;
   document.getElementById("divisa").value = cfg.divisa;
   document.getElementById("boxSoloTitulos").checked = !!cfg.boxSoloTitulos;
@@ -404,6 +436,7 @@ function leerAjustes() {
   const n = { ...cfg };
   document.querySelectorAll("[data-sec]").forEach(i => n[i.dataset.sec] = i.checked);
   n.ligas = [...document.querySelectorAll("[data-liga]:checked")].map(i => i.dataset.liga);
+  n.indicadoresLista = [...document.querySelectorAll("[data-ind]:checked")].map(i => i.dataset.ind);
   n.monedas = document.getElementById("monedas").value || "bitcoin,ethereum";
   n.divisa = document.getElementById("divisa").value;
   n.boxSoloTitulos = document.getElementById("boxSoloTitulos").checked;
