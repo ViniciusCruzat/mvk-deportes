@@ -35,7 +35,7 @@
   .vivo { color:var(--vivo); font-weight:700; }
   .vivo::before { content:"● "; }
   .tenue { color:var(--tenue); font-size:13px; }
-  .cripto { display:flex; justify-content:space-between; align-items:baseline; padding:6px 0; border-top:1px solid #21262d; }
+  .cripto { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:6px 0; border-top:1px solid #21262d; }
   .cripto:first-of-type { border-top:0; }
   .cripto b { font-size:20px; font-variant-numeric:tabular-nums; }
   .sube { color:var(--sube); } .baja { color:var(--baja); }
@@ -55,11 +55,35 @@
   #ajustes input[type=text], #ajustes select { width:100%; padding:6px; background:var(--fondo); color:var(--texto);
                                                border:1px solid var(--borde); border-radius:6px; font-size:15px; }
   #ajustes .botones { display:flex; gap:8px; margin-top:14px; flex-wrap:wrap; }
-  /* Modo pantalla: letra grande, para dejar el celular fijo al lado del PC */
-  body.pantalla { font-size:18px; }
-  body.pantalla main { grid-template-columns:1fr; }
-  body.pantalla .cripto b { font-size:28px; }
-  body.pantalla #reloj { font-size:22px; color:var(--texto); }
+  .grafico { width:90px; height:28px; }
+  /* Modo pantalla: el celular queda fijo al lado del PC, como una pantallita de escritorio.
+     Reloj grande + una tarjeta a la vez que va rotando. Toque = siguiente. */
+  #grande { display:none; }
+  body.pantalla { font-size:19px; overflow:hidden; height:100vh; }
+  body.pantalla header, body.pantalla footer { display:none; }
+  body.pantalla #grande { display:flex; flex-direction:column; justify-content:center; align-items:center; padding:10px; }
+  body.pantalla #grande .hora { font-size:min(26vw,30vh); font-weight:700; line-height:1; font-variant-numeric:tabular-nums; letter-spacing:-.03em; }
+  body.pantalla #grande .fecha { font-size:min(6vw,5vh); color:var(--tenue); }
+  body.pantalla #grande .fecha::first-letter { text-transform:uppercase; }
+  body.pantalla #grande .puntos { margin-top:8px; color:var(--tenue); letter-spacing:6px; }
+  body.pantalla #grande .puntos b { color:var(--acento); }
+  body.pantalla #marco { display:flex; flex-direction:column; height:100vh; }
+  body.pantalla main { display:block; flex:1; overflow:hidden; padding:0 12px 12px; }
+  body.pantalla section.tarjeta { display:none; height:100%; overflow:hidden; }
+  body.pantalla section.tarjeta.activa { display:block; animation:entra .5s; }
+  body.pantalla section.tarjeta h2 { font-size:24px; }
+  body.pantalla .cripto b { font-size:min(9vw,6vh); }
+  body.pantalla .cripto { padding:14px 0; }
+  body.pantalla .grafico { width:min(30vw,260px); height:min(10vw,70px); }
+  body.pantalla .fila img { width:28px; height:28px; }
+  body.pantalla .estado { font-size:16px; min-width:80px; }
+  @media (orientation: landscape) {
+    body.pantalla #marco { flex-direction:row; }
+    body.pantalla #grande { width:42%; }
+    body.pantalla #grande .hora { font-size:min(15vw,40vh); }
+    body.pantalla main { padding:12px; }
+  }
+  @keyframes entra { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:none; } }
 </style>
 </head>
 <body>
@@ -69,7 +93,10 @@
   <button id="btnPantalla" title="Modo pantalla fija">⛶</button>
   <button id="btnAjustes" title="Elegir qué mostrar">⚙</button>
 </header>
-<main id="contenido"></main>
+<div id="marco">
+  <div id="grande"><div class="hora" id="horaGrande"></div><div class="fecha" id="fechaGrande"></div><div class="puntos" id="puntos"></div></div>
+  <main id="contenido"></main>
+</div>
 <footer>
   <span id="actualizado">Cargando…</span> ·
   Datos: <a href="https://www.espn.com" target="_blank" rel="noopener">ESPN</a>,
@@ -90,9 +117,13 @@
       <select id="divisa"><option value="usd">Dólares (USD)</option><option value="clp">Pesos chilenos (CLP)</option></select></label>
     <h3>Box</h3>
     <label><input type="checkbox" id="boxSoloTitulos"> Solo peleas de título o de 10 asaltos o más</label>
+    <h3>Modo pantalla (celular fijo en el escritorio)</h3>
+    <label style="display:block">Segundos por tarjeta
+      <input type="text" id="segundos" inputmode="numeric"></label>
     <div class="botones">
       <button id="btnGuardar">Guardar</button>
       <button id="btnCopiar">Copiar link con esta configuración</button>
+      <button id="btnSalirPantalla">Salir del modo pantalla</button>
       <button id="btnCerrar">Cerrar</button>
     </div>
     <p class="tenue" id="avisoCopia"></p>
@@ -122,7 +153,7 @@ const LIGAS = [
 const PREDETERMINADO = {
   cripto: true, box: true, ufc: true, nba: true, futbol: true,
   ligas: ["uefa.champions", "eng.1", "esp.1", "ita.1", "ger.1", "fra.1", "chi.1", "arg.1", "bra.1", "conmebol.libertadores"],
-  monedas: "bitcoin,ethereum", divisa: "usd", boxSoloTitulos: true,
+  monedas: "bitcoin,ethereum", divisa: "usd", boxSoloTitulos: true, segundos: 12,
 };
 
 // ---------- Configuración: link (?cfg=) > guardada en el equipo > predeterminada ----------
@@ -197,17 +228,29 @@ async function seccionCripto() {
   const d = await json(`https://api.coingecko.com/api/v3/simple/price?ids=${encodeURIComponent(ids)}&vs_currencies=${cfg.divisa}&include_24hr_change=true`);
   const nf = new Intl.NumberFormat("es-CL", { maximumFractionDigits: cfg.divisa === "clp" ? 0 : 2 });
   const nombres = { bitcoin: "BTC", ethereum: "ETH" };
+  const graficos = await Promise.all(ids.split(",").map(id =>
+    jsonGuardado(`https://api.coingecko.com/api/v3/coins/${encodeURIComponent(id)}/market_chart?vs_currency=${cfg.divisa}&days=1`, 10)
+      .then(g => g.prices.map(p => p[1])).catch(() => null)));
   let html = "", corto = [];
-  for (const id of ids.split(",")) {
+  for (const [n, id] of ids.split(",").entries()) {
     const m = d[id]; if (!m) { html += `<div class="cripto"><span>${esc(id)}</span><span class="tenue">no encontrada</span></div>`; continue; }
     const precio = m[cfg.divisa], cambio = m[cfg.divisa + "_24h_change"] ?? 0;
     const sig = cfg.divisa === "clp" ? "$" : "US$";
     html += `<div class="cripto"><span>${esc(nombres[id] || id)}</span><b>${sig}${nf.format(precio)}</b>
+      ${grafico(graficos[n], cambio >= 0)}
       <span class="${cambio >= 0 ? "sube" : "baja"}">${cambio >= 0 ? "▲" : "▼"} ${Math.abs(cambio).toFixed(2)}%</span></div>`;
     corto.push(`${nombres[id] || id} ${sig}${nf.format(precio)} ${cambio >= 0 ? "▲" : "▼"}${Math.abs(cambio).toFixed(1)}%`);
   }
   resumenCorto.cripto = corto.join(" · ");
   return tarjeta("₿ Cripto", "cambio 24 h", html);
+}
+
+function grafico(v, sube) {
+  if (!v || v.length < 2) return "";
+  const min = Math.min(...v), max = Math.max(...v), r = max - min || 1;
+  const pts = v.map((y, i) => `${(i / (v.length - 1) * 100).toFixed(1)},${(30 - (y - min) / r * 28 - 1).toFixed(1)}`).join(" ");
+  return `<svg class="grafico" viewBox="0 0 100 30" preserveAspectRatio="none"><polyline points="${pts}" fill="none"
+    stroke="${sube ? "var(--sube)" : "var(--baja)"}" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>`;
 }
 
 async function seccionNBA() {
@@ -319,8 +362,29 @@ async function actualizar() {
   const hayVivo = !!cont.querySelector(".vivo");
   temporizador = setTimeout(actualizar, (hayVivo ? 60 : 300) * 1000);
   window.resumenCorto = activas.map(k => resumenCorto[k]).filter(Boolean).join("\n");
+  mostrarTarjeta(0);
 }
-setInterval(() => { document.getElementById("reloj").textContent = fmtHora.format(new Date()); }, 1000);
+let indice = 0, rotador = null;
+function mostrarTarjeta(paso) {
+  const ts = [...document.querySelectorAll("#contenido section.tarjeta")];
+  if (!ts.length) return;
+  indice = ((paso === 0 ? Math.min(indice, ts.length - 1) : indice + paso) + ts.length) % ts.length;
+  ts.forEach((t, i) => t.classList.toggle("activa", i === indice));
+  document.getElementById("puntos").innerHTML = ts.map((_, i) => i === indice ? "<b>●</b>" : "●").join("");
+  clearTimeout(rotador);
+  rotador = setTimeout(() => mostrarTarjeta(1), Math.max(3, +cfg.segundos || 12) * 1000);
+}
+document.getElementById("contenido").addEventListener("click", () => { if (enPantalla()) mostrarTarjeta(1); });
+document.getElementById("grande").addEventListener("click", () => { document.getElementById("btnAjustes").click(); });
+const fmtFecha = new Intl.DateTimeFormat("es-CL", { timeZone: ZONA, weekday: "long", day: "numeric", month: "long" });
+const fmtReloj = new Intl.DateTimeFormat("es-CL", { timeZone: ZONA, hour: "2-digit", minute: "2-digit", hour12: false });
+function tic() {
+  const d = new Date();
+  document.getElementById("reloj").textContent = fmtHora.format(d);
+  document.getElementById("horaGrande").textContent = fmtReloj.format(d);
+  document.getElementById("fechaGrande").textContent = fmtFecha.format(d);
+}
+tic(); setInterval(tic, 1000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) actualizar(); });
 
 // ---------- Ajustes ----------
@@ -332,6 +396,7 @@ function pintarAjustes() {
   document.getElementById("monedas").value = cfg.monedas;
   document.getElementById("divisa").value = cfg.divisa;
   document.getElementById("boxSoloTitulos").checked = !!cfg.boxSoloTitulos;
+  document.getElementById("segundos").value = cfg.segundos;
 }
 function leerAjustes() {
   const n = { ...cfg };
@@ -340,6 +405,7 @@ function leerAjustes() {
   n.monedas = document.getElementById("monedas").value || "bitcoin,ethereum";
   n.divisa = document.getElementById("divisa").value;
   n.boxSoloTitulos = document.getElementById("boxSoloTitulos").checked;
+  n.segundos = Math.max(3, parseInt(document.getElementById("segundos").value, 10) || 12);
   return n;
 }
 document.getElementById("btnAjustes").onclick = () => { pintarAjustes(); document.getElementById("ajustes").classList.add("abierto"); };
@@ -370,6 +436,10 @@ document.getElementById("btnPantalla").onclick = async () => {
 };
 document.addEventListener("visibilitychange", () => { if (!document.hidden) mantenerEncendida(); });
 
+document.getElementById("btnSalirPantalla").onclick = () => {
+  document.getElementById("ajustes").classList.remove("abierto");
+  if (enPantalla()) document.getElementById("btnPantalla").click();
+};
 actualizar(); mantenerEncendida();
 </script>
 </body>
