@@ -38,7 +38,7 @@
   .cripto { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:6px 0; border-top:1px solid #21262d; }
   .cripto:first-of-type { border-top:0; }
   .cripto b { font-size:20px; font-variant-numeric:tabular-nums; }
-  .sube { color:var(--sube); } .baja { color:var(--baja); }
+  .sube { color:var(--sube); white-space:nowrap; } .baja { color:var(--baja); white-space:nowrap; }
   .pelea { padding:5px 0; border-top:1px solid #21262d; }
   .pelea:first-of-type { border-top:0; }
   .pelea .titulo { color:#d29922; font-size:12px; }
@@ -238,8 +238,8 @@ async function seccionCripto() {
     const sig = cfg.divisa === "clp" ? "$" : "US$";
     html += `<div class="cripto"><span>${esc(nombres[id] || id)}</span><b>${sig}${nf.format(precio)}</b>
       ${grafico(graficos[n], cambio >= 0)}
-      <span class="${cambio >= 0 ? "sube" : "baja"}">${cambio >= 0 ? "▲" : "▼"} ${Math.abs(cambio).toFixed(2)}%</span></div>`;
-    corto.push(`${nombres[id] || id} ${sig}${nf.format(precio)} ${cambio >= 0 ? "▲" : "▼"}${Math.abs(cambio).toFixed(1)}%`);
+      <span class="${cambio >= 0 ? "sube" : "baja"}">${cambio >= 0 ? "▲" : "▼"} ${Math.abs(cambio).toLocaleString("es-CL",{minimumFractionDigits:2,maximumFractionDigits:2})}%</span></div>`;
+    corto.push(`${nombres[id] || id} ${sig}${nf.format(precio)} ${cambio >= 0 ? "▲" : "▼"}${Math.abs(cambio).toLocaleString("es-CL",{maximumFractionDigits:1})}%`);
   }
   resumenCorto.cripto = corto.join(" · ");
   return tarjeta("₿ Cripto", "cambio 24 h", html);
@@ -375,6 +375,8 @@ function mostrarTarjeta(paso) {
   rotador = setTimeout(() => mostrarTarjeta(1), Math.max(3, +cfg.segundos || 12) * 1000);
 }
 document.getElementById("contenido").addEventListener("click", () => { if (enPantalla()) mostrarTarjeta(1); });
+// En modo pantalla, el primer toque pone el navegador a pantalla completa (el navegador exige un toque)
+document.addEventListener("click", () => { if (enPantalla() && !document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {}); mantenerEncendida(); }, true);
 document.getElementById("grande").addEventListener("click", () => { document.getElementById("btnAjustes").click(); });
 const fmtFecha = new Intl.DateTimeFormat("es-CL", { timeZone: ZONA, weekday: "long", day: "numeric", month: "long" });
 const fmtReloj = new Intl.DateTimeFormat("es-CL", { timeZone: ZONA, hour: "2-digit", minute: "2-digit", hour12: false });
