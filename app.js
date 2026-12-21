@@ -1,6 +1,6 @@
 "use strict";
 // Deportes y cripto — deportes.mvk.cl
-// Contenido y estilo tomados del cubo-pro de Edir (pantallas: reloj, Bitcoin, UFC, UFC en vivo,
+// Contenido y estilo basados en una pantallita de escritorio (pantallas: reloj, Bitcoin, UFC, UFC en vivo,
 // fútbol chileno, Champions), más lo propio de esta página (indicadores, box, NBA, fútbol del día).
 // Todo corre en el navegador: las fuentes (ESPN, CoinGecko, Boxerbook, mindicador, Open-Meteo) permiten consultas directas.
 
@@ -25,7 +25,7 @@ const LIGAS = [
   ["conmebol.libertadores", "Libertadores"], ["conmebol.sudamericana", "Sudamericana"],
   ["fifa.world", "Mundial"], ["fifa.worldq.conmebol", "Eliminatorias"],
 ];
-// Equipos de la Primera División chilena (id de ESPN -> nombre corto), del cubo-pro
+// Equipos de la Primera División chilena (id de ESPN -> nombre corto)
 const EQUIPOS = [
   ["2688", "Colo-Colo"], ["4139", "U. de Chile"], ["885", "U. Católica"], ["4138", "Audax Italiano"],
   ["4133", "Cobresal"], ["8186", "Coquimbo Unido"], ["8110", "D. Concepción"], ["19195", "D. Limache"],
@@ -237,7 +237,7 @@ async function seccionIndicadores() {
   return pantalla("t-ind", "🇨🇱 Indicadores", "mindicador.cl", html || `<p class="tenue">Ningún indicador elegido.</p>`);
 }
 
-// ---------- UFC (ESPN), traducciones del cubo ----------
+// ---------- UFC (ESPN), traducciones ----------
 const PESO = { flyweight: "Peso mosca", bantamweight: "Peso gallo", featherweight: "Peso pluma", lightweight: "Peso ligero",
   welterweight: "Peso wélter", middleweight: "Peso medio", "light heavyweight": "Peso semipesado", heavyweight: "Peso pesado",
   strawweight: "Peso paja", catchweight: "Peso pactado" };
