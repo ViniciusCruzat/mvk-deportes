@@ -67,7 +67,7 @@ const PREDETERMINADO = {
   indicadoresLista: ["uf", "dolar"],
   ligas: ["uefa.champions", "eng.1", "esp.1", "ita.1", "ger.1", "fra.1", "chi.1", "arg.1", "bra.1", "conmebol.libertadores"],
   equipos: ["2688", "4139", "885"], ciudad: "santiago",
-  monedas: "bitcoin,ethereum", divisa: "usd", boxSoloTitulos: true, segundos: 12,
+  monedas: "bitcoin,ethereum", divisa: "usd", boxSoloTitulos: true, segundos: 7,
 };
 
 // ---------- Configuración: link (?cfg=) > guardada en el equipo > predeterminada ----------
@@ -92,6 +92,8 @@ function limpiarConfig(x) {
 function leerConfig() {
   let cfg = { ...PREDETERMINADO };
   try { Object.assign(cfg, limpiarConfig(JSON.parse(localStorage.getItem("dep-config") || "{}"))); } catch {}
+  // 24-12-2026: el tiempo por omisión bajó de 12 a 7 s. Una sola vez, cambia el 12 guardado; si después alguien elige 12, se respeta
+  try { if (!localStorage.getItem("dep-seg7")) { if (cfg.segundos === 12) { cfg.segundos = 7; if (localStorage.getItem("dep-config")) localStorage.setItem("dep-config", JSON.stringify(cfg)); } localStorage.setItem("dep-seg7", "1"); } } catch {}
   const p = new URLSearchParams(location.search);
   if (p.get("cfg")) {
     try { Object.assign(cfg, limpiarConfig(JSON.parse(decodeURIComponent(escape(atob(p.get("cfg"))))))); } catch {}
@@ -813,7 +815,7 @@ function mostrarPantalla(paso) {
   document.getElementById("puntos").innerHTML = ts.map((_, i) => i === indice ? "<b>●</b>" : "●").join("");
   clearTimeout(rotador);
   // Las pantallas en vivo se quedan el doble de tiempo
-  const seg = Math.max(3, +cfg.segundos || 12) * (ts[indice].dataset.vivo ? 2 : 1);
+  const seg = Math.max(3, +cfg.segundos || 7) * (ts[indice].dataset.vivo ? 2 : 1);
   rotador = setTimeout(() => mostrarPantalla(1), seg * 1000);
 }
 // Toque: mitad izquierda = anterior, mitad derecha = siguiente (como el cubo)
@@ -856,7 +858,7 @@ function leerAjustes() {
   n.monedas = document.getElementById("monedas").value || "bitcoin,ethereum";
   n.divisa = document.getElementById("divisa").value;
   n.boxSoloTitulos = document.getElementById("boxSoloTitulos").checked;
-  n.segundos = parseInt(document.getElementById("segundos").value, 10) || 12;
+  n.segundos = parseInt(document.getElementById("segundos").value, 10) || 7;
   return n;
 }
 const abrirAjustes = () => { pintarAjustes(); document.getElementById("ajustes").classList.add("abierto"); };
