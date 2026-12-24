@@ -7,8 +7,19 @@
 const ZONA = "America/Santiago";
 const SECCIONES = [
   ["reloj", "Reloj y clima"],
+  ["moto", "Clima para la moto"],
+  ["restriccion", "Restricción vehicular (Santiago)"],
+  ["aire", "Calidad del aire"],
+  ["feriado", "Próximo feriado"],
+  ["noticiascl", "Noticias de Chile"],
+  ["noticiasmundo", "Noticias del mundo"],
+  ["sismos", "Sismos en Chile"],
   ["cripto", "Bitcoin y Ethereum"],
+  ["miedo", "Miedo y codicia cripto"],
+  ["mercado", "Mercado cripto total y peso de BTC"],
   ["indicadores", "UF, dólar y otros (Chile)"],
+  ["dolarmercado", "Dólar de mercado (compra y venta)"],
+  ["oro", "Oro en dólares y pesos"],
   ["ufc", "UFC (y UFC en vivo)"],
   ["futbolcl", "Fútbol chileno: mis equipos"],
   ["champions", "Champions League"],
@@ -51,6 +62,8 @@ const CIUDADES = [
 const INDICADORES = [["uf", "UF"], ["dolar", "Dólar observado"], ["euro", "Euro"], ["utm", "UTM"], ["ipc", "IPC (mensual)"]];
 const PREDETERMINADO = {
   reloj: true, cripto: true, indicadores: true, ufc: true, futbolcl: true, champions: true, futbol: true, box: true, nba: true,
+  moto: true, restriccion: true, aire: true, feriado: true, noticiascl: true, noticiasmundo: true, sismos: true,
+  miedo: true, mercado: true, dolarmercado: true, oro: true,
   indicadoresLista: ["uf", "dolar"],
   ligas: ["uefa.champions", "eng.1", "esp.1", "ita.1", "ger.1", "fra.1", "chi.1", "arg.1", "bra.1", "conmebol.libertadores"],
   equipos: ["2688", "4139", "885"], ciudad: "santiago",
@@ -124,11 +137,11 @@ async function json(url, ms = 15000) {
   finally { clearTimeout(t); }
 }
 // Caché en el equipo. Si la fuente falla, se usa lo último guardado.
-async function jsonGuardado(url, minutos, transformar = d => d) {
+async function jsonGuardado(url, minutos, transformar = d => d, traer = json) {
   const k = "dep-cache2:" + url;
   try { const c = JSON.parse(localStorage.getItem(k) || "null"); if (c && Date.now() - c.t < minutos * 60000) return c.d; } catch {}
   try {
-    const d = transformar(await json(url));
+    const d = transformar(await traer(url));
     try { localStorage.setItem(k, JSON.stringify({ t: Date.now(), d })); } catch { limpiarCache(); }
     return d;
   } catch (e) { const c = JSON.parse(localStorage.getItem(k) || "null"); if (c) return c.d; throw e; }
@@ -214,7 +227,17 @@ async function seccionCripto() {
 
 // ---------- Indicadores de Chile (mindicador.cl) ----------
 async function seccionIndicadores() {
-  const d = await jsonGuardado("https://mindicador.cl/api", 30);
+  // mindicador.cl a veces no responde: se espera poco y, si falta la UF de hoy, se usa el respaldo (api.gael.cloud)
+  const rapido = u => json(u, 6000);
+  let d = {}; try { d = await jsonGuardado("https://mindicador.cl/api", 30, x => x, rapido); } catch {}
+  if (!d.uf || String(d.uf.fecha).slice(0, 10).replace(/-/g, "") !== fechaChile()) {
+    try {
+      const g = await jsonGuardado("https://api.gael.cloud/general/public/monedas", 30, x => x, rapido);
+      const v = c => parseFloat(String(g.find(m => String(m.Codigo).trim() === c)?.Valor).replace(",", "."));
+      d = { ...d }; if (v("UF") > 0) d.uf = { valor: v("UF") }; if (v("USD") > 0) d.dolar = { valor: v("USD") };
+    } catch {}
+  }
+  if (!d.uf && !d.dolar) throw new Error("mindicador.cl y el respaldo no respondieron");
   const nombres = Object.fromEntries(INDICADORES);
   const fmtF = new Intl.DateTimeFormat("es-CL", { timeZone: "UTC", day: "numeric", month: "short" });
   let html = "", corto = [];
@@ -225,17 +248,203 @@ async function seccionIndicadores() {
     let cambio = "";
     if (k === "dolar" || k === "euro") {
       try {
-        const serie = (await jsonGuardado("https://mindicador.cl/api/" + k, 60, x => ({ serie: (x.serie || []).slice(0, 2) }))).serie;
+        const serie = (await jsonGuardado("https://mindicador.cl/api/" + k, 60, x => ({ serie: (x.serie || []).slice(0, 2) }), rapido)).serie;
         if (serie?.length > 1) { const c = (serie[0].valor - serie[1].valor) / serie[1].valor * 100;
           cambio = `<span class="${c >= 0 ? "sube" : "baja"}">${c >= 0 ? "▲" : "▼"} ${nf(Math.abs(c))} %</span>`; }
       } catch {}
     }
-    html += `<div class="ind"><div><b>${esc(nombres[k] || m.nombre)}</b><br><span class="tenue">${esc(fmtF.format(new Date(m.fecha)))}</span></div><div class="v">${esc(valor)}</div><div>${cambio}</div></div>`;
+    html += `<div class="ind"><div><b>${esc(nombres[k] || m.nombre)}</b><br><span class="tenue">${m.fecha ? esc(fmtF.format(new Date(m.fecha))) : "fuente de respaldo"}</span></div><div class="v">${esc(valor)}</div><div>${cambio}</div></div>`;
     corto.push(`${k === "dolar" ? "US$" : (nombres[k] || k)} ${valor.replace(/,\d+$/, "")}`);
   }
   resumenCorto.indicadores = corto.join(" · ");
   return pantalla("t-ind", "🇨🇱 Indicadores", "mindicador.cl", html || `<p class="tenue">Ningún indicador elegido.</p>`);
 }
+
+// ---------- Respuesta en texto (RSS) y permisos de cada fuente ----------
+async function texto(url, ms = 12000) {
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), ms);
+  try { const r = await fetch(url, { signal: ctl.signal }); if (!r.ok) throw new Error("HTTP " + r.status); return await r.text(); }
+  finally { clearTimeout(t); }
+}
+const flecha = (c, d = 2) => `<span class="${c >= 0 ? "sube" : "baja"}">${c >= 0 ? "▲" : "▼"} ${nf(Math.abs(c), d)} %</span>`;
+const pesos = (n, d = 0) => "$" + nf(n, d);
+const ciudadActual = () => CIUDADES.find(c => c[0] === cfg.ciudad) || CIUDADES[0];
+
+// ---------- Dólar de mercado (dolarapi.com) ----------
+async function seccionDolar() {
+  const d = await jsonGuardado("https://cl.dolarapi.com/v1/cotizaciones", 5);
+  const u = d.find(x => x.moneda === "USD"), e = d.find(x => x.moneda === "EUR");
+  if (!u) throw new Error("sin cotización");
+  const cambio = m => m.ultimoCierre ? flecha(((m.compra + m.venta) / 2 / m.ultimoCierre - 1) * 100) : "";
+  resumenCorto.dolarmercado = `US$ mercado ${pesos(u.compra)}/${pesos(u.venta)}`;
+  return pantalla("t-ind", "💵 Dólar", cambio(u), `
+    <div class="dos"><div><span class="tenue">Compra</span><b>${esc(pesos(u.compra, 1))}</b></div><div><span class="tenue">Venta</span><b>${esc(pesos(u.venta, 1))}</b></div></div>
+    <div class="lista"><div class="li"><span>Cierre anterior</span><span class="b">${esc(pesos(u.ultimoCierre, 1))}</span></div>
+    ${e ? `<div class="li"><span>Euro</span><span class="b">${esc(pesos(e.compra))} / ${esc(pesos(e.venta))}</span></div>` : ""}</div>
+    <div class="pie tenue">Precio del ${esc(cuando(u.fechaActualizacion))}</div>`);
+}
+
+// ---------- Oro (PAX Gold en CoinGecko: un token respaldado por una onza de oro) ----------
+async function seccionOro() {
+  const m = (await jsonGuardado("https://api.coingecko.com/api/v3/simple/price?ids=pax-gold&vs_currencies=usd,clp&include_24hr_change=true", 15))["pax-gold"];
+  resumenCorto.oro = `Oro US$${nf0.format(m.usd)}`;
+  return pantalla("t-box", "🥇 Oro", "onza · 24 horas", `
+    <div class="precio">US$${nf0.format(m.usd)}</div><div class="cambio">${flecha(m.usd_24h_change ?? 0)}</div>
+    <div class="lista"><div class="li"><span>Onza en pesos</span><span class="b">${esc(pesos(m.clp))}</span></div>
+      <div class="li"><span>Gramo en pesos</span><span class="b">${esc(pesos(m.clp / 31.1034768))}</span></div></div>
+    <div class="pie tenue">Según PAX Gold, token respaldado en oro</div>`);
+}
+
+// ---------- Miedo y codicia (alternative.me) ----------
+const ANIMO = v => v < 25 ? ["Miedo extremo", "#ff4d4f"] : v < 47 ? ["Miedo", "#ff9c3d"] : v < 55 ? ["Neutral", "#ffc53d"] : v < 76 ? ["Codicia", "#9bdc3d"] : ["Codicia extrema", "#3ddc84"];
+async function seccionMiedo() {
+  const d = (await jsonGuardado("https://api.alternative.me/fng/?limit=31", 60)).data.map(x => +x.value);
+  const [txt, color] = ANIMO(d[0]);
+  resumenCorto.miedo = `Ánimo cripto ${d[0]} (${txt.toLowerCase()})`;
+  const fila = (n, v) => v === undefined ? "" : `<div class="li"><span>${n}</span><span><b>${v}</b> · ${ANIMO(v)[0]}</span></div>`;
+  return pantalla("t-btc", "Miedo y codicia", "cripto · 0 a 100", `
+    <div class="medidor"><b style="color:${color}">${d[0]}</b><span style="color:${color}">${txt}</span></div>
+    <div class="barra-animo"><i style="left:${Math.min(100, Math.max(0, d[0]))}%"></i></div>
+    <div class="lista">${fila("Ayer", d[1])}${fila("Hace una semana", d[7])}${fila("Hace un mes", d[30])}</div>`);
+}
+
+// ---------- Mercado cripto total y peso de Bitcoin (CoinGecko) ----------
+async function seccionMercado() {
+  const d = await jsonGuardado("https://api.coingecko.com/api/v3/global", 15, x => ({ total: x.data.total_market_cap.usd,
+    c: x.data.market_cap_change_percentage_24h_usd, btc: x.data.market_cap_percentage.btc, eth: x.data.market_cap_percentage.eth }));
+  const otras = 100 - d.btc - d.eth;
+  resumenCorto.mercado = `Cripto total US$${nf(d.total / 1e12)} bill. · BTC ${nf(d.btc, 0)}%`;
+  return pantalla("t-btc", "Mercado cripto", "24 horas", `
+    <div class="precio l1">US$${nf(d.total / 1e12)} <small class="tenue">billones</small></div><div class="cambio">${flecha(d.c)}</div>
+    <div class="reparto"><i style="width:${d.btc}%;background:#f7931a"></i><i style="width:${d.eth}%;background:#627eea"></i><i style="width:${otras}%;background:#5b6472"></i></div>
+    <div class="lista"><div class="li"><span><b style="color:#f7931a">●</b> Bitcoin</span><span class="b">${nf(d.btc, 1)} %</span></div>
+      <div class="li"><span><b style="color:#627eea">●</b> Ethereum</span><span class="b">${nf(d.eth, 1)} %</span></div>
+      <div class="li"><span><b style="color:#8b93a1">●</b> Otras</span><span class="b">${nf(otras, 1)} %</span></div></div>`);
+}
+
+// ---------- Clima para la moto (Open-Meteo). Los límites son criterio propio, no una norma ----------
+function notaMoto(h) {
+  if (h.lluvia >= 60 || h.mm >= 1 || h.rafaga >= 60 || h.temp <= 2) return ["Mejor no", "rojo", 2];
+  if (h.lluvia >= 30 || h.rafaga >= 40 || h.temp <= 7 || h.temp >= 34) return ["Con cuidado", "amarillo", 1];
+  return ["Bueno", "verde", 0];
+}
+async function seccionMoto() {
+  const ci = ciudadActual();
+  const d = (await jsonGuardado(`https://api.open-meteo.com/v1/forecast?latitude=${ci[2]}&longitude=${ci[3]}&hourly=temperature_2m,precipitation_probability,precipitation,wind_speed_10m,wind_gusts_10m,uv_index&timeformat=unixtime&timezone=America%2FSantiago&forecast_days=2`, 30)).hourly;
+  const i0 = Math.max(0, d.time.findIndex(t => (t + 3600) * 1000 > Date.now()));
+  const hora = i => ({ t: d.time[i] * 1000, temp: d.temperature_2m[i], lluvia: d.precipitation_probability[i] ?? 0, mm: d.precipitation[i] ?? 0,
+    viento: d.wind_speed_10m[i], rafaga: d.wind_gusts_10m[i], uv: d.uv_index[i] ?? 0 });
+  const horas = [0, 3, 6, 9].map(n => i0 + n).filter(i => i < d.time.length).map(hora), a = horas[0], n = notaMoto(a);
+  resumenCorto.moto = `🏍️ ${n[0]}: ráfagas ${Math.round(a.rafaga)} km/h, lluvia ${a.lluvia}%`;
+  return pantalla("t-reloj", "🏍️ Moto", esc(ci[1]), `
+    <div class="medidor"><b class="${n[1]}">${n[0]}</b><span class="tenue">ahora · ${Math.round(a.temp)}° · viento ${Math.round(a.viento)} km/h</span></div>
+    <table class="tabla moto"><tr><th></th><th>Hora</th><th>Temp</th><th>Ráfagas</th><th>Lluvia</th><th>UV</th></tr>${horas.map(h => { const x = notaMoto(h);
+      return `<tr><td class="${x[1]}">●</td><td>${esc(fmtHora.format(new Date(h.t)))}</td><td>${Math.round(h.temp)}°</td><td>${Math.round(h.rafaga)} km/h</td><td>${h.lluvia} %</td><td>${nf(h.uv, 0)}</td></tr>`; }).join("")}</table>`);
+}
+
+// ---------- Calidad del aire (Open-Meteo / modelo CAMS), con los niveles chilenos de MP2,5 (promedio de 24 h) ----------
+const NIVEL_AIRE = v => v < 51 ? ["Bueno", "verde"] : v < 80 ? ["Regular", "amarillo"] : v < 110 ? ["Alerta", "rojo"] : v < 170 ? ["Preemergencia", "rojo"] : ["Emergencia", "rojo"];
+async function seccionAire() {
+  const ci = ciudadActual();
+  const d = (await jsonGuardado(`https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${ci[2]}&longitude=${ci[3]}&hourly=pm2_5,pm10&past_days=1&forecast_days=1&timeformat=unixtime&timezone=America%2FSantiago`, 60)).hourly;
+  let fin = -1; d.time.forEach((t, i) => { if (t * 1000 <= Date.now()) fin = i; });
+  const ventana = k => d[k].slice(Math.max(0, fin - 23), fin + 1).filter(x => typeof x === "number");
+  const prom = k => { const v = ventana(k); if (!v.length) throw new Error("sin datos del aire"); return v.reduce((a, b) => a + b, 0) / v.length; };
+  const p25 = prom("pm2_5"), p10 = prom("pm10"), [txt, cls] = NIVEL_AIRE(p25);
+  resumenCorto.aire = `Aire ${txt.toLowerCase()} (MP2,5 ${nf0.format(p25)})`;
+  return pantalla("t-reloj", "🌫️ Calidad del aire", esc(ci[1]), `
+    <div class="medidor"><b class="${cls}">${txt}</b><span class="tenue">promedio de 24 horas</span></div>
+    <div class="lista"><div class="li"><span>MP2,5</span><span class="b">${nf(p25, 0)} µg/m³</span></div>
+      <div class="li"><span>MP10</span><span class="b">${nf(p10, 0)} µg/m³</span></div>
+      <div class="li"><span>MP2,5 ahora</span><span class="b">${nf(d.pm2_5[fin] ?? 0, 0)} µg/m³</span></div></div>
+    <div class="pie tenue">Estimación por modelo, no es la medición oficial (SINCA)</div>`);
+}
+
+// ---------- Sismos (Centro Sismológico Nacional, vía api.gael.cloud; las horas ya vienen en hora de Chile) ----------
+async function seccionSismos() {
+  const d = (await jsonGuardado("https://api.gael.cloud/general/public/sismos", 5)).map(s => ({ f: String(s.Fecha), m: parseFloat(s.Magnitud), p: s.Profundidad, r: s.RefGeografica }))
+    .filter(s => s.m > 0).sort((a, b) => b.f.localeCompare(a.f));
+  if (!d.length) throw new Error("sin datos de sismos");
+  const dia = f => { const x = f.slice(0, 10).replace(/-/g, ""); return x === fechaChile() ? "hoy" : x === fechaChile(new Date(), -1) ? "ayer" : f.slice(8, 10) + "/" + f.slice(5, 7); };
+  const cls = m => m >= 5 ? "rojo" : m >= 4 ? "amarillo" : "", mayor = d.reduce((a, b) => b.m > a.m ? b : a);
+  resumenCorto.sismos = `Sismo ${nf(d[0].m, 1)}: ${d[0].r} ${d[0].f.slice(11, 16)}`;
+  const fila = s => `<div class="li"><span><b class="${cls(s.m)}">${nf(s.m, 1)}</b> &nbsp;${esc(s.r)}</span><span class="tenue">${esc(dia(s.f))} ${esc(s.f.slice(11, 16))}</span></div>`;
+  return pantalla("t-gris", "🌎 Sismos en Chile", "últimos", `<div class="lista">${d.slice(0, 6).map(fila).join("")}</div>
+    <h3>El mayor de los últimos ${d.length}</h3>${fila(mayor)}`);
+}
+
+// ---------- Feriados (date.nager.at) ----------
+const feriadosDe = a => jsonGuardado(`https://date.nager.at/api/v3/PublicHolidays/${a}/CL`, 1440, d => d.filter(x => x.global)
+  .map(x => ({ f: x.date, n: String(x.localName).split(" / ")[0] })));
+const diaISO = f => f + "T15:00:00Z"; // mediodía de Chile: evita que la zona horaria cambie el día
+const fmtDiaLargo = new Intl.DateTimeFormat("es-CL", { timeZone: ZONA, weekday: "long", day: "numeric", month: "long" });
+async function seccionFeriado() {
+  const a = +fechaChile().slice(0, 4), hoy = fechaChile();
+  const l = [...await feriadosDe(a), ...await feriadosDe(a + 1).catch(() => [])].filter(x => x.f.replace(/-/g, "") >= hoy).sort((x, y) => x.f.localeCompare(y.f));
+  if (!l.length) throw new Error("sin feriados");
+  const p = l[0];
+  resumenCorto.feriado = `Feriado ${enDias(diaISO(p.f))}: ${p.n}`;
+  return pantalla("t-ind", "📅 Próximo feriado", "Chile", `
+    <div class="medidor"><b class="amarillo">${esc(mayus(enDias(diaISO(p.f))))}</b><span><b>${esc(p.n)}</b> · ${esc(fmtDiaLargo.format(new Date(diaISO(p.f))))}</span></div>
+    <h3>Después</h3><div class="lista">${l.slice(1, 5).map(x => `<div class="li"><span>${esc(x.n)}</span><span class="tenue">${esc(fmtDia.format(new Date(diaISO(x.f))))}</span></div>`).join("")}</div>`);
+}
+
+// ---------- Restricción vehicular permanente de Santiago ----------
+// Fuente: resolución de la SEREMI de Transportes RM para 2026 (1 de mayo al 31 de agosto, lunes a viernes excepto festivos, 7:30 a 21:00).
+// CADA AÑO: revisar la resolución nueva en mtt.gob.cl y actualizar RESTR_ANIO, las fechas y los dígitos.
+const RESTR_ANIO = 2026;
+const RESTR = { 1: ["8-9", "6\u00a07 8\u00a09"], 2: ["0-1", "0\u00a01 2\u00a03"], 3: ["2-3", "4\u00a05 6\u00a07"], 4: ["4-5", "8\u00a09 0\u00a01"], 5: ["6-7", "2\u00a03 4\u00a05"] };
+const DIA_SEM = ["", "Lun", "Mar", "Mié", "Jue", "Vie"];
+// aaaammdd + feriados -> null si no rige; [con sello, sin sello] si rige
+function restriccionDe(f, feriados) {
+  const md = f.slice(4), dia = new Date(Date.UTC(+f.slice(0, 4), +f.slice(4, 6) - 1, +f.slice(6))).getUTCDay();
+  if (md < "0501" || md > "0831" || !RESTR[dia] || feriados.includes(f)) return null;
+  return RESTR[dia];
+}
+async function seccionRestriccion() {
+  const hoy = fechaChile(), man = fechaChile(new Date(), 1), anio = +hoy.slice(0, 4);
+  const fer = (await feriadosDe(anio)).map(x => x.f.replace(/-/g, ""));
+  const h = restriccionDe(hoy, fer), m = restriccionDe(man, fer), temporada = hoy.slice(4) >= "0501" && hoy.slice(4) <= "0831";
+  const vuelve = hoy.slice(4) > "0831" ? anio + 1 : anio, anioCal = temporada ? anio : vuelve;
+  resumenCorto.restriccion = h ? `🚗 Restricción hoy: ${h[0]}` : "";
+  const aviso = anioCal > RESTR_ANIO ? `Dígitos del calendario ${RESTR_ANIO}; falta confirmar el de ${anioCal}` : "Lunes a viernes, 7:30 a 21:00, salvo feriados";
+  return pantalla("t-gris", "🚗 Restricción", "Santiago", `
+    <div class="medidor"><b class="${h ? "rojo" : "verde"}">${h ? "Hoy: " + h[0] : "Hoy no rige"}</b>
+      <span class="tenue">${temporada ? `Mañana: ${m ? m[0] : "no rige"}` : `Rige de mayo a agosto · vuelve en mayo de ${vuelve}`}</span></div>
+    <table class="tabla restr"><tr><th></th>${[1, 2, 3, 4, 5].map(x => `<th>${DIA_SEM[x]}</th>`).join("")}</tr>
+      <tr><td>Sello verde*</td>${[1, 2, 3, 4, 5].map(x => `<td>${RESTR[x][0]}</td>`).join("")}</tr>
+      <tr><td>Sin sello**</td>${[1, 2, 3, 4, 5].map(x => `<td>${RESTR[x][1]}</td>`).join("")}</tr></table>
+    <div class="letra-chica">* Autos inscritos antes del 1-9-2011 y motos antes del 1-9-2010. ** Y motos anteriores a 2002; dentro de Américo Vespucio, ningún dígito circula.
+      Híbridos y eléctricos: exentos. En preemergencia o emergencia puede cambiar: ver mtt.gob.cl</div>
+    <div class="pie tenue">${aviso}</div>`);
+}
+
+// ---------- Noticias (RSS públicos que permiten consulta directa): título, medio y enlace a la nota ----------
+const MEDIOS = {
+  coop: ["Cooperativa", "https://www.cooperativa.cl/noticias/site/tax/port/all/rss_3___1.xml", "www.cooperativa.cl"],
+  dw: ["DW", "https://rss.dw.com/xml/rss-sp-all", "www.dw.com"],
+  pais: ["El País", "https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/section/internacional/portada", "elpais.com"],
+};
+function leerRSS(xml, medio, host) {
+  const doc = new DOMParser().parseFromString(xml, "text/xml");
+  if (doc.querySelector("parsererror")) throw new Error("RSS inválido");
+  return [...doc.querySelectorAll("item")].map(i => { const t = k => (i.getElementsByTagName(k)[0]?.textContent || "").trim();
+    let u = ""; try { const x = new URL(t("link")); if (x.protocol === "https:" && x.hostname === host) u = x.href; } catch {}
+    return { t: t("title").slice(0, 220), u, f: Date.parse(t("pubDate")) || 0, medio }; }).filter(x => x.t && x.u).slice(0, 20);
+}
+async function noticias(claves, titulo, clave, filtro = () => true) {
+  const r = await Promise.allSettled(claves.map(k => { const [n, u, h] = MEDIOS[k]; return jsonGuardado(u, 15, x => leerRSS(x, n, h), texto); }));
+  const ok = r.filter(x => x.status === "fulfilled").map(x => x.value.filter(filtro).sort((a, b) => b.f - a.f));
+  // Reparte por igual entre los medios y después ordena por hora
+  const l = []; for (let i = 0; l.length < 5 && i < 20; i++) for (const m of ok) if (m[i] && l.length < 5) l.push(m[i]);
+  if (!l.length) throw new Error("los medios no respondieron");
+  l.sort((a, b) => b.f - a.f);
+  resumenCorto[clave] = "📰 " + l[0].t;
+  return pantalla("t-gris", titulo, esc([...new Set(l.map(x => x.medio))].join(" · ")), `<div class="lista">${l.map(x =>
+    `<div class="nota"><a href="${esc(x.u)}" target="_blank" rel="noopener noreferrer">${esc(x.t)}</a> <span class="tenue">${esc(x.medio)}${x.f ? " · " + esc(cuando(x.f)) : ""}</span></div>`).join("")}</div>`);
+}
+const seccionNoticiasCL = () => noticias(["coop"], "📰 Noticias de Chile", "noticiascl", x => x.u.includes("/noticias/pais/"));
+const seccionNoticiasMundo = () => noticias(["dw", "pais"], "🌍 Noticias del mundo", "noticiasmundo");
 
 // ---------- UFC (ESPN), traducciones ----------
 const PESO = { flyweight: "Peso mosca", bantamweight: "Peso gallo", featherweight: "Peso pluma", lightweight: "Peso ligero",
@@ -561,7 +770,9 @@ async function seccionBox() {
 // ---------- Ciclo de actualización ----------
 const resumenCorto = {};
 const FUNCIONES = { reloj: seccionReloj, cripto: seccionCripto, indicadores: seccionIndicadores, ufc: seccionUFC,
-  futbolcl: seccionFutbolCL, champions: seccionChampions, futbol: seccionFutbol, box: seccionBox, nba: seccionNBA };
+  futbolcl: seccionFutbolCL, champions: seccionChampions, futbol: seccionFutbol, box: seccionBox, nba: seccionNBA,
+  moto: seccionMoto, restriccion: seccionRestriccion, aire: seccionAire, feriado: seccionFeriado, noticiascl: seccionNoticiasCL,
+  noticiasmundo: seccionNoticiasMundo, sismos: seccionSismos, miedo: seccionMiedo, mercado: seccionMercado, dolarmercado: seccionDolar, oro: seccionOro };
 let temporizador = null, actualizando = false;
 async function actualizar() {
   if (actualizando) return; actualizando = true;
@@ -584,12 +795,21 @@ async function actualizar() {
     mostrarPantalla(0);
   } finally { actualizando = false; }
 }
+// Si una lista no cabe en la pantalla, se quitan los últimos elementos (antes quedaban cortados a la mitad)
+function ajustarAlto(s) {
+  const c = s.querySelector(".cuerpo"); if (!c || !c.clientHeight) return;
+  for (let n = 0; n < 40 && c.scrollHeight > c.clientHeight + 2; n++) {
+    const items = c.querySelectorAll(".lista > *, .fila"); if (items.length <= 2) break;
+    items[items.length - 1].remove();
+  }
+}
 let indice = 0, rotador = null;
 function mostrarPantalla(paso) {
   const ts = [...document.querySelectorAll("#contenido section.pant")];
   if (!ts.length) return;
   indice = ((paso === 0 ? Math.min(indice, ts.length - 1) : indice + paso) + ts.length) % ts.length;
   ts.forEach((t, i) => t.classList.toggle("activa", i === indice));
+  if (enPantalla()) ajustarAlto(ts[indice]); else if (paso === 0) ts.forEach(ajustarAlto);
   document.getElementById("puntos").innerHTML = ts.map((_, i) => i === indice ? "<b>●</b>" : "●").join("");
   clearTimeout(rotador);
   // Las pantallas en vivo se quedan el doble de tiempo
